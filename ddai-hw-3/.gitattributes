@@ -1,0 +1,5 @@
+/gradlew text eol=lf
+/gradlew.bat text eol=crlf
+/test.sh text eol=lf
+/verify text eol=lf
+/infra/topics/init.sh text eol=lf
