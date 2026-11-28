@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
+
+check_infra=false
+if [[ ${1:-} == --check-infra ]]; then
+    check_infra=true
+    shift
+fi
+if (( $# > 1 )); then
+    printf 'Использование: ./verify [--check-infra] [github-login]\n' >&2
+    exit 2
+fi
+
+login=${1:-${GITHUB_LOGIN:-}}
+if [[ -z $login && -f .env ]]; then
+    login=$(env -u GITHUB_LOGIN docker compose --env-file .env config --environment |
+        sed -n 's/^GITHUB_LOGIN=//p') || exit 2
+fi
+if [[ ! $login =~ ^[a-zA-Z0-9][a-zA-Z0-9-]{0,38}$ || $login == *- ]]; then
+    printf 'Укажите свой GitHub-логин аргументом, через GITHUB_LOGIN или в .env.\n' >&2
+    exit 2
+fi
+
+timestamp=$(date -Is)
+printf '%s %s\n' "$login" "$timestamp"
+
+export MSYS2_ARG_CONV_EXCL='*'
+if [[ $check_infra == true ]]; then
+    docker compose exec -T postgres psql -X -v ON_ERROR_STOP=1 -U hw3 -d hw3 \
+        -c 'SELECT count(*) AS sink_rows FROM processed_events' || exit 2
+    docker compose exec -T -e 'KAFKA_HEAP_OPTS=-Xms32m -Xmx128m' kafka-1 \
+        timeout 25 /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka-1:19092 \
+        --describe --topic 'events\.dlt' || exit 2
+    exit 0
+fi
+
+result=0
+running=$(docker compose ps --status running --services producer-1 producer-2 producer-3) || exit 2
+active=false
+if [[ -n $running ]]; then
+    active=true
+fi
+docker compose run --rm --no-deps -T -e "VERIFY_PRODUCERS_ACTIVE=$active" verify || result=$?
+case $result in
+    0|3|4) exit "$result" ;;
+    *) exit 2 ;;
+esac

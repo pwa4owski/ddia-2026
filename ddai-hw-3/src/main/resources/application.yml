@@ -1,0 +1,21 @@
+spring:
+  main:
+    web-application-type: none
+    keep-alive: true
+  profiles:
+    active: ${APP_ROLE:producer}
+
+hw3:
+  observability-dir: ${OBSERVABILITY_DIR:build/observability}
+  bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:127.0.0.1:29092,127.0.0.1:39092,127.0.0.1:49092}
+  producer-id: ${PRODUCER_ID:producer-local}
+  key-mode: ${KEY_MODE:user_id}
+  events-per-second: ${EVENTS_PER_SECOND:5}
+  users-per-producer: ${USERS_PER_PRODUCER:10}
+  poison-rate: ${POISON_RATE:0.02}
+  consumer-id: ${CONSUMER_ID:consumer-local}
+  processing-delay-ms: ${PROCESSING_DELAY_MS:50}
+  consumer-retry-ms: ${CONSUMER_RETRY_MS:1000}
+  db-url: ${DB_URL:jdbc:postgresql://127.0.0.1:5432/hw3?connectTimeout=5&socketTimeout=10}
+  db-user: ${DB_USER:hw3}
+  db-password: ${DB_PASSWORD:hw3-local}
