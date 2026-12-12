@@ -1,0 +1,87 @@
+x-hadoop: &hadoop
+  image: ddia-hw4-hadoop:3.5.0
+  pull_policy: never
+  profiles: [hadoop]
+  environment:
+    HDFS_BLOCK_MIB: ${HDFS_BLOCK_MIB:-}
+
+services:
+  namenode:
+    <<: *hadoop
+    build: ./hadoop
+    hostname: namenode
+    command: [namenode]
+    ports:
+      - "127.0.0.1:9870:9870"
+    volumes:
+      - namenode:/var/lib/ddia-hdfs
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/namenode/8020"]
+      interval: 3s
+      timeout: 2s
+      retries: 40
+
+  datanode1: &datanode
+    <<: *hadoop
+    hostname: datanode1
+    command: [hdfs, datanode]
+    depends_on:
+      namenode:
+        condition: service_healthy
+    volumes:
+      - datanode1:/var/lib/ddia-hdfs
+
+  datanode2:
+    <<: *datanode
+    hostname: datanode2
+    volumes:
+      - datanode2:/var/lib/ddia-hdfs
+
+  datanode3:
+    <<: *datanode
+    hostname: datanode3
+    volumes:
+      - datanode3:/var/lib/ddia-hdfs
+
+  resourcemanager:
+    <<: *hadoop
+    hostname: resourcemanager
+    command: [yarn, resourcemanager]
+    ports:
+      - "127.0.0.1:8088:8088"
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/resourcemanager/8032"]
+      interval: 3s
+      timeout: 2s
+      retries: 40
+
+  nodemanager:
+    <<: *hadoop
+    hostname: nodemanager
+    command: [yarn, nodemanager]
+    depends_on:
+      resourcemanager:
+        condition: service_healthy
+
+  hadoop-init:
+    <<: *hadoop
+    command: [bash, /opt/hw4/init.sh]
+    depends_on:
+      namenode:
+        condition: service_healthy
+      datanode1:
+        condition: service_started
+      datanode2:
+        condition: service_started
+      datanode3:
+        condition: service_started
+
+  hadoop-client:
+    <<: *hadoop
+    profiles: [hadoop-tools]
+
+volumes:
+  namenode:
+  datanode1:
+  datanode2:
+  datanode3:
