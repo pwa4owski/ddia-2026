@@ -42,7 +42,7 @@ docker compose --profile hadoop exec -T namenode bash ../hw4/experiments.sh comp
 
 | Combiner | Map output records | Reduce input records | Объём shuffle | MALFORMED_ROWS |
 | --- | ---: | ---: | ---: | ---: |
-| Выключен | 4 333 945 | 4 333 945пере | ≈112 МБ | 43 |
+| Выключен | 4 333 945 | 4 333 945 | ≈112 МБ | 43 |
 | Включён | 4 333 945 | 35 | 945 байт | 43 |
 
 Локальный тест подтвердил ожидаемые количества событий, суммы и учёт двух битых строк. Итоговые TSV полноразмерных прогонов совпали побайтово.
@@ -96,3 +96,55 @@ docker compose --profile hadoop exec -T namenode bash ../hw4/experiments.sh heal
 ![Результат MapReduce и проверка репликации после возврата DataNode](screenshots/hadoop-03-datanode-recovery2.png)
 
 *Скриншот 3. Результат MapReduce при остановленном `datanode3` и проверка репликации после возврата узла.*
+
+## Часть 2. ClickHouse
+
+### Запуск
+
+Добавьте недостающие настройки ClickHouse из `.env.example` в локальный `.env`. `CLICKHOUSE_DEFAULT_PASSWORD` используется для административной проверки, `CLICKHOUSE_ANALYST_PASSWORD` — для трёх аналитических запросов. Значение для аналитика в примере соответствует SHA-256-хешу из `02_users.sql`. После изменения `.env` повторите команду запуска.
+
+```text
+docker compose --profile clickhouse up -d --wait --wait-timeout 180
+```
+
+ClickHouse 26.8.54.12 доступен на `localhost:8123` по HTTP и `localhost:9000` по нативному протоколу. На новом томе по порядку выполняются `01_schema.sql`, `02_users.sql` и `03_seed.sql`. При повторном запуске сохраняются таблица и данные. Для отдельного чистого прогона сначала остановите текущий ClickHouse, затем запустите профиль с новым именем проекта Compose через `-p`. Новый проект получит собственный том.
+
+Для аналитических запросов используется отдельный пользователь `analyst_ro`. В SQL хранится SHA-256-хеш его демонстрационного пароля. У пользователя есть `SELECT` на `default.events`, профиль `readonly=1`, лимиты памяти 2 000 000 000 байт и времени запроса 30 с, квота 100 запросов за час.
+
+### Схема и данные
+
+В `events` используется MergeTree. `PARTITION BY toYYYYMM(event_time)` делит данные по месяцам. `ORDER BY (event_type, toDate(event_time))` упорядочивает строки внутри частей сначала по типу, затем по календарной дате. Разреженный первичный индекс использует этот порядок для пропуска гранул при подходящих фильтрах, например при отборе `purchase`. Почасовая агрегация вычисляется по исходному `event_time`.
+
+Seed вставляет 10 млн событий за сентябрь–ноябрь 2026 года с `user_id` от 1 до 100 000. Целевые доли типов `view`, `click`, `add_to_cart`, `purchase`, `refund` — 50%, 25%, 13%, 10% и 2%. У просмотров и кликов сумма равна нулю. Большинство остальных сумм по модулю попадает в диапазон от 1 до 50, крупные суммы встречаются реже. Возвраты имеют отрицательный знак.
+
+### Запросы
+
+Встроенный клиент берёт пользователя `analyst_ro` из `analyst-client.xml` и его пароль из окружения контейнера. Ключ `--echo` показывает SQL перед результатом. Первый запрос возвращает 10 920 строк. Клиент выводит первые и последние пять строк и указывает полный размер результата. Профиль разрешает менять только параметр отображения `output_format_pretty_max_rows` в режиме `readonly=1`.
+
+```text
+docker compose --profile clickhouse exec -T clickhouse clickhouse-client --config-file analyst-client.xml --echo --format PrettyCompactNoEscapes --output_format_pretty_max_rows=10 --queries-file queries/01_events_by_hour.sql
+docker compose --profile clickhouse exec -T clickhouse clickhouse-client --config-file analyst-client.xml --echo --format PrettyCompactNoEscapes --queries-file queries/02_top_buyers.sql
+docker compose --profile clickhouse exec -T clickhouse clickhouse-client --config-file analyst-client.xml --echo --format PrettyCompactNoEscapes --queries-file queries/03_amount_quantiles.sql
+```
+
+![Количество событий по часу и типу](screenshots/clickhouse-01-events-by-hour.png)
+
+*Скриншот 1. Почасовые счётчики за первый и последний час периода. Полный результат содержит 10 920 строк.*
+
+![Топ-10 пользователей по сумме покупок](screenshots/clickhouse-02-top-buyers.png)
+
+*Скриншот 2. Десять пользователей в порядке убывания суммарной стоимости покупок.*
+
+![Квантили суммы по странам](screenshots/clickhouse-03-amount-quantiles.png)
+
+*Скриншот 3. Квантили суммы по шести странам. В каждом массиве значения расположены в порядке p50, p90, p99.*
+
+### Проверка
+
+Проверка схемы, данных и прав выполняется под `default` с паролем из окружения контейнера.
+
+```text
+docker compose --profile clickhouse exec -T clickhouse clickhouse-client --user default --queries-file queries/verify.sql
+```
+
+На стенде загружено 10 000 000 строк с 1 сентября по 30 ноября 2026 года. Проверка подтвердила диапазон `user_id` от 1 до 100 000 и нулевую сумму у всех просмотров и кликов. Все три запроса выполнены под `analyst_ro`, попытка записи получила `ACCESS_DENIED`, а действующая квота составила 100 запросов за 3600 секунд. После перезапуска на томе осталось 10 000 000 строк.
