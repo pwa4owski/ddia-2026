@@ -1,0 +1,138 @@
+x-hadoop: &hadoop
+  image: ddia-hw4-hadoop:3.5.0
+  pull_policy: never
+  profiles: [hadoop]
+  environment:
+    HDFS_BLOCK_MIB: ${HDFS_BLOCK_MIB:-}
+
+services:
+  namenode:
+    <<: *hadoop
+    build: ./hadoop
+    hostname: namenode
+    command: [namenode]
+    ports:
+      - "127.0.0.1:9870:9870"
+    volumes:
+      - namenode:/var/lib/ddia-hdfs
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/namenode/8020"]
+      interval: 3s
+      timeout: 2s
+      retries: 40
+
+  datanode1: &datanode
+    <<: *hadoop
+    hostname: datanode1
+    command: [hdfs, datanode]
+    depends_on:
+      namenode:
+        condition: service_healthy
+    volumes:
+      - datanode1:/var/lib/ddia-hdfs
+
+  datanode2:
+    <<: *datanode
+    hostname: datanode2
+    volumes:
+      - datanode2:/var/lib/ddia-hdfs
+
+  datanode3:
+    <<: *datanode
+    hostname: datanode3
+    volumes:
+      - datanode3:/var/lib/ddia-hdfs
+
+  resourcemanager:
+    <<: *hadoop
+    hostname: resourcemanager
+    command: [yarn, resourcemanager]
+    ports:
+      - "127.0.0.1:8088:8088"
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/resourcemanager/8032"]
+      interval: 3s
+      timeout: 2s
+      retries: 40
+
+  nodemanager:
+    <<: *hadoop
+    hostname: nodemanager
+    command: [yarn, nodemanager]
+    depends_on:
+      resourcemanager:
+        condition: service_healthy
+
+  hadoop-init:
+    <<: *hadoop
+    command: [bash, /opt/hw4/init.sh]
+    depends_on:
+      namenode:
+        condition: service_healthy
+      datanode1:
+        condition: service_started
+      datanode2:
+        condition: service_started
+      datanode3:
+        condition: service_started
+
+  hadoop-client:
+    <<: *hadoop
+    profiles: [hadoop-tools]
+
+  clickhouse:
+    image: clickhouse:26.8.54.12@sha256:ee9d86e310975e11c79c4de1048d72a6cf8448013459e38e46d0118d7b510e17
+    profiles: [clickhouse]
+    working_dir: /opt/hw4
+    environment:
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_DEFAULT_PASSWORD:-hw4-demo-admin}
+      CLICKHOUSE_ANALYST_PASSWORD: ${CLICKHOUSE_ANALYST_PASSWORD:-}
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+    ports:
+      - "127.0.0.1:8123:8123"
+      - "127.0.0.1:9000:9000"
+    volumes:
+      - clickhouse-data:/var/lib/clickhouse
+      - ./clickhouse/init:/docker-entrypoint-initdb.d:ro
+      - ./clickhouse/queries:/opt/hw4/queries:ro
+      - ./clickhouse/analyst-client.xml:/opt/hw4/analyst-client.xml:ro
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          clickhouse-client --host clickhouse --user default
+          --password "$${CLICKHOUSE_PASSWORD}"
+          --query 'SELECT throwIf(count() < 10000000) FROM default.events' >/dev/null
+      interval: 5s
+      timeout: 4s
+      start_period: 20s
+      retries: 36
+
+  redis:
+    image: redis:8.6.10-alpine3.23
+    profiles: [redis]
+    command: [redis-server, /usr/local/etc/redis/redis.conf]
+    mem_limit: 384m
+    volumes:
+      - redis-data:/data
+      - ./redis/redis.conf:/usr/local/etc/redis/redis.conf:ro
+    healthcheck:
+      test: ["CMD", "redis-cli", "-e", "ping"]
+      interval: 3s
+      timeout: 2s
+      retries: 20
+
+  leaderboard:
+    build: ./redis
+    profiles: [redis-tools]
+    depends_on:
+      redis:
+        condition: service_healthy
+
+volumes:
+  namenode:
+  datanode1:
+  datanode2:
+  datanode3:
+  clickhouse-data:
+  redis-data:

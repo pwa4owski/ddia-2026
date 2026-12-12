@@ -1,0 +1,4 @@
+<config>
+    <user>analyst_ro</user>
+    <password from_env="CLICKHOUSE_ANALYST_PASSWORD"/>
+</config>
