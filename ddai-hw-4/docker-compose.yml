@@ -108,9 +108,31 @@ services:
       start_period: 20s
       retries: 36
 
+  redis:
+    image: redis:8.6.10-alpine3.23
+    profiles: [redis]
+    command: [redis-server, /usr/local/etc/redis/redis.conf]
+    mem_limit: 384m
+    volumes:
+      - redis-data:/data
+      - ./redis/redis.conf:/usr/local/etc/redis/redis.conf:ro
+    healthcheck:
+      test: ["CMD", "redis-cli", "-e", "ping"]
+      interval: 3s
+      timeout: 2s
+      retries: 20
+
+  leaderboard:
+    build: ./redis
+    profiles: [redis-tools]
+    depends_on:
+      redis:
+        condition: service_healthy
+
 volumes:
   namenode:
   datanode1:
   datanode2:
   datanode3:
   clickhouse-data:
+  redis-data:
